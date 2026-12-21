@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l cmd internal)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build ./cmd/inference-o11y-lab
+
+  monitoring:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make config
+      - name: Validate dashboard JSON
+        run: python3 -m json.tool monitoring/grafana/dashboards/llm-overview.json > /dev/null
+      - name: Smoke-test the simulated stack
+        run: make demo DURATION=10s MAX_TOKENS=8
+      - name: Stop services
+        if: always()
+        run: make down

@@ -1,0 +1,23 @@
+services:
+  agent:
+    environment:
+      API_BASE_URL: http://simulator:8080/v1
+      METRICS_URL: http://simulator:8080/metrics
+      MODEL: sim-model
+      BACKEND_LABEL: simulator
+      API_KEY: ""
+    depends_on:
+      simulator:
+        condition: service_healthy
+
+  simulator:
+    build: .
+    command: ["simulate", "--slots", "2", "--prefill", "150ms", "--token-delay", "20ms"]
+    healthcheck:
+      test: ["CMD", "inference-o11y-lab", "healthcheck", "--address", "localhost:8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

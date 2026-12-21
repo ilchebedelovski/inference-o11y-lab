@@ -1,0 +1,90 @@
+name: inference-o11y-lab
+
+services:
+  agent:
+    build: .
+    environment:
+      API_BASE_URL: ${API_BASE_URL:-http://host.docker.internal:8000/api/v1}
+      METRICS_URL: ${METRICS_URL:-http://host.docker.internal:8000/metrics}
+      MODEL: ${MODEL:-}
+      BACKEND_LABEL: ${BACKEND_LABEL:-lemonade}
+      API_KEY: ${API_KEY:-}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-120s}
+      PROMPT: ${PROMPT:-Explain how continuous batching and KV caching affect local LLM inference performance.}
+      RESULTS_DIR: /results
+    ports:
+      - "127.0.0.1:${AGENT_PORT:-9464}:9464"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - benchmark-results:/results
+    healthcheck:
+      test: ["CMD", "inference-o11y-lab", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  prometheus:
+    image: prom/prometheus:v3.8.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-admin-change-me}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/llm-overview.json
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+
+  tooling:
+    image: golang:1.25.5-alpine
+    profiles: [tools]
+    working_dir: /src
+    volumes:
+      - .:/src
+      - go-mod:/go/pkg/mod
+      - go-build:/root/.cache/go-build
+
+volumes:
+  benchmark-results:
+  prometheus-data:
+  grafana-data:
+  go-mod:
+  go-build:
