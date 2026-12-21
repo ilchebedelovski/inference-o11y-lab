@@ -20,6 +20,7 @@ import (
 	"github.com/ilchebedelovski/inference-o11y-lab/internal/agent"
 	"github.com/ilchebedelovski/inference-o11y-lab/internal/benchmark"
 	"github.com/ilchebedelovski/inference-o11y-lab/internal/host"
+	"github.com/ilchebedelovski/inference-o11y-lab/internal/share"
 	"github.com/ilchebedelovski/inference-o11y-lab/internal/simulator"
 )
 
@@ -41,7 +42,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: inference-o11y-lab {agent|bench|host|simulate|healthcheck}")
+		return errors.New("usage: inference-o11y-lab {agent|bench|host|simulate|healthcheck|share}")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -107,6 +108,22 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return result.Err()
+	case "share":
+		dir := flags.String("results", "./results", "Directory containing reports when no paths are supplied")
+		output := flags.String("output", "./results/share", "Output directory for PNG and Markdown")
+		context := flags.String("context", "", "Shareable hardware, engine and workload notes")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		results, err := share.Load(*dir, flags.Args())
+		if err != nil {
+			return err
+		}
+		if err := share.Write(*output, results, *context); err != nil {
+			return err
+		}
+		fmt.Printf("Wrote %s/comparison.png and %s/summary.md\n", *output, *output)
+		return nil
 	case "host":
 		address := flags.String("listen", "127.0.0.1:9465", "Native host exporter listen address")
 		if err := flags.Parse(args[1:]); err != nil {

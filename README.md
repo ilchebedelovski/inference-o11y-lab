@@ -229,6 +229,40 @@ They exclude prompts, API keys, response content and server URLs. Record hardwar
 engine version, quantization, prompt identity, context settings and cache state
 alongside your exported results when publishing comparisons.
 
+## Share benchmark results
+
+```sh
+make results                        # copy reports from the running agent, if needed
+make share                          # latest local report by start time
+make share RESULTS="results/run1.json results/run2.json" \
+  SHARE_ARGS='--context "M2 Max; llama.cpp; Q4; warm cache"'
+```
+
+`make share` creates `results/share/comparison.png` (1600 x 900, suitable for
+social posts) and `results/share/summary.md` (a GitHub-ready table referencing
+the PNG). It overwrites these two files on subsequent runs. Copy them elsewhere
+to keep or publish them; `results/` is Git-ignored. Attach the PNG on X or
+include both files in a GitHub issue, discussion, or repository. Sharing is
+manual; nothing is uploaded. You can compare up to four explicitly selected
+reports, in the order provided. Use real report filenames from `results/`; the
+example names are placeholders. Local reports can be shared without a running
+agent. The tooling container needs network access to download Go dependencies.
+
+The card compares reported output throughput and p95 time to first token; the
+Markdown includes workload settings, failures, missing usage and latency
+summaries. Missing measurements appear as N/A, and throughput is partial when
+some successful requests lack usage. Results do not automatically include
+hardware, engine version, quantization, prompt identity, context length, or
+cache state. Include those details using `--context` or edit the Markdown; never
+put secrets or private prompts in shareable context. Keep workloads comparable
+and review the generated files before publishing. Grafana remains the source
+for time-series, host and backend metrics.
+
+For static rendering this project uses [Gonum Plot](https://github.com/gonum/plot)
+(BSD-3-Clause). [go-echarts](https://github.com/go-echarts/go-echarts) (MIT)
+focuses on interactive HTML, while [go-chart](https://github.com/wcharczuk/go-chart)
+(MIT) is archived. Gonum supports headless PNG generation without a browser.
+
 ## Development
 
 ```sh
@@ -241,8 +275,8 @@ make fmt
 
 `make check` installs GCC only inside an ephemeral tooling container for Go's
 race detector. The standard library implements HTTP streaming and worker
-coordination; the two direct dependencies are Prometheus's Go client and
-gopsutil for portable host telemetry.
+coordination; Prometheus's Go client and gopsutil provide telemetry, and Gonum
+Plot renders shareable cards.
 
 With Go 1.25+ installed, native development also works:
 

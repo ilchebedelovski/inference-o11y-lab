@@ -9,8 +9,10 @@ GOOS ?= $(shell uname -s | tr '[:upper:]' '[:lower:]')
 GOARCH ?= $(shell uname -m | sed -e 's/arm64/arm64/' -e 's/aarch64/arm64/' -e 's/x86_64/amd64/')
 BENCH_ARGS = --concurrency $(CONCURRENCY) --duration $(DURATION) --max-tokens $(MAX_TOKENS)
 TOOLS := $(COMPOSE) --profile tools run --rm --no-deps tooling
+SHARE_ARGS ?=
+RESULTS ?=
 
-.PHONY: help init up demo bench sweep results host build test check fmt config status logs down clean
+.PHONY: help init up demo bench sweep results share host build test check fmt config status logs down clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -39,6 +41,9 @@ sweep: ## Run sequential benchmarks (CONCURRENCIES="1 2 4 8")
 results: ## Copy persistent JSON benchmark reports into ./results
 	@mkdir -p results
 	$(COMPOSE) cp agent:/results/. ./results/
+
+share: ## Generate a PNG and Markdown from local results (RESULTS="..." SHARE_ARGS="...")
+	$(COMPOSE) --profile tools run --rm --no-deps --user "$$(id -u):$$(id -g)" -e GOCACHE=/tmp/go-build -e GOPATH=/tmp/go tooling go run ./cmd/inference-o11y-lab share $(SHARE_ARGS) $(RESULTS)
 
 build: ## Build a native binary using Docker's Go toolchain; no local Go needed
 	$(TOOLS) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -o bin/inference-o11y-lab ./cmd/inference-o11y-lab
