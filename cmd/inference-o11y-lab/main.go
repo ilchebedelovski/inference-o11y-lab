@@ -74,10 +74,12 @@ func run(ctx context.Context, args []string) error {
 		concurrency := flags.Int("concurrency", 4, "Concurrent streaming requests (1-256)")
 		duration := flags.String("duration", "60s", "Time to schedule new requests; active requests drain")
 		tokens := flags.Int("max-tokens", 128, "Maximum output tokens per request")
+		sloTTFT := flags.String("slo-ttft", "", "Optional maximum time to first content (e.g. 500ms)")
+		sloLatency := flags.String("slo-latency", "", "Optional maximum end-to-end request latency (e.g. 5s)")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		body, err := json.Marshal(agent.Request{Concurrency: *concurrency, Duration: *duration, MaxTokens: *tokens})
+		body, err := json.Marshal(agent.Request{Concurrency: *concurrency, Duration: *duration, MaxTokens: *tokens, SLOTTFT: *sloTTFT, SLOLatency: *sloLatency})
 		if err != nil {
 			return err
 		}

@@ -68,6 +68,14 @@ func TestWriteShareableResults(t *testing.T) {
 	r.UsageMissing = 1
 	r.Failed = 1
 	r.TPOT = benchmark.Distribution{}
+	r.InputTokens = 12
+	r.SLO = &benchmark.SLOResult{TTFTSeconds: .2, LatencySeconds: 1, Met: 1, Goodput: 1}
+	r.ContentSpan = &benchmark.Distribution{Count: 1, P50: .1, P95: .1, P99: .1}
+	path := saveResult(t, t.TempDir(), "with-slo.json", r)
+	loaded, err := Load("", []string{path})
+	if err != nil || len(loaded) != 1 || loaded[0].SLO == nil || loaded[0].ContentSpan == nil || loaded[0].SLO.Met != 1 {
+		t.Fatalf("loading new report = %+v, %v", loaded, err)
+	}
 	missing := r
 	missing.ID = "no-usage"
 	missing.UsageMissing = missing.Succeeded
@@ -89,7 +97,7 @@ func TestWriteShareableResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"&lt;model&gt;\\|test", "simulator (synthetic)", "GPU \\| engine", "20.00 (partial)", "N/A", "2 / 1", "comparison.png"} {
+	for _, want := range []string{"&lt;model&gt;\\|test", "simulator (synthetic)", "GPU \\| engine", "20.00 (partial)", "12.00 (partial)", "N/A", "2 / 1", "comparison.png", "SLO: 1/3 met", "TTFT <= 0.2s", "Content arrival span p95: 0.100 s (1 samples)", "12.0 / 20.0 (1 requests)"} {
 		if !strings.Contains(string(md), want) {
 			t.Errorf("summary missing %q:\n%s", want, md)
 		}

@@ -1,4 +1,4 @@
-# inference-o11y-lab
+# Inference observability lab
 
 A local inference lab for **Lemonade**, **llama-server**, and other
 OpenAI-compatible streaming servers. Generate concurrent load with Go, measure
@@ -41,7 +41,7 @@ Its fixed prompt usage (24 tokens) and generated content are **not real model
 measurements**.
 
 - **Grafana:** <http://localhost:3000/d/llm-overview>
-- **Login:** `admin` / `local-admin-change-me` (change in `.env` before first start).
+- **Login:** `admin` / `local-admin-change-me`
 - **Prometheus:** <http://localhost:9090>
 
 The dashboard is provisioned automatically. Give Prometheus a few scrapes to
@@ -163,105 +163,45 @@ run automatically.
 | `llm_requests_in_flight` | Active streaming requests |
 | `llm_request_duration_seconds` | Successful request latency, before HTTP dispatch through `[DONE]` |
 | `llm_ttft_seconds` | Time to first nonempty generated content/reasoning/tool delta; role-only events do not count |
+| `llm_content_span_seconds` | Time between first and last content arrival, when a measurable span exists |
 | `llm_tpot_seconds` | Estimated per-request time per output token: content arrival span / (`completion_tokens` - 1), only for >1 reported tokens and a measurable content span |
 | `llm_tokens_total` | Actual server-reported input/output usage for successful requests |
 | `llm_usage_missing_total` | Successful streams without usage; token rates exclude these |
 | `llm_benchmark_running` | Whether the agent is running a benchmark |
 | `llm_host_*` | Native CPU, memory, swap and probe health |
 
-Important semantics:
+JSON reports also include successful requests/sec and input/output tokens/sec.
+Optionally set per-request TTFT and/or end-to-end limits to measure goodput:
 
-- **An SSE chunk is not a token.** The client requests
-  `stream_options.include_usage=true`. Missing usage is never approximated with
-  chunks, words or characters. A compatible server can omit usage and still
-  provide latency measurements. A server that rejects `stream_options` needs a
-  compatible version; HTTP errors are surfaced, not silently retried with
-  different request semantics.
-- Token throughput in Grafana is `rate()` over **completed-request** counters;
-  it can be bursty for long generations. JSON reports use reported output tokens
-  divided by total wall time, **including drain time**. Neither is the backend's
-  internal per-sequence decode speed.
-- TPOT is an **arrival-based estimate**, not exact inter-token latency.
-  Coalesced chunks, buffering and hidden reasoning tokens affect it.
-  Streams delivered in a single content event have no measurable content span
-  and are excluded from TPOT, rather than reporting zero time per token.
-- The generator uses a **closed-loop**, fixed-concurrency workload. Duration
-  stops scheduling new requests; active requests finish or hit `REQUEST_TIMEOUT`.
-  This is not a fixed arrival-rate test and does not remove coordinated omission.
-- Streams must contain generated content and `[DONE]`; malformed JSON, truncated
-  streams, HTTP failures, upstream stream errors and timeouts count as failures.
-  Failed requests do not enter successful latency histograms or usage totals.
-  JSON reports include failure categories; CLI benchmarks exit nonzero if any
-  request failed. Reports are saved even for failed runs.
-- JSON percentiles are exact nearest-rank percentiles of successful samples.
-  Grafana percentiles are histogram estimates over the selected rate window.
-  Empty report distributions have `count: 0`; their zero values are **not**
-  measurements. No dashboard zero-fill hides missing telemetry.
-- Model, backend and concurrency labels allow comparisons across runs.
-  Metrics reset when the agent restarts; Prometheus keeps historical samples.
-  Run IDs are stored in JSON only, avoiding unbounded per-run metric labels.
-- Native backend metrics are proxied unchanged at `/backend-metrics`. Their
-  scrape can fail independently of benchmark execution. Older Lemonade versions
-  may not expose Prometheus metrics; client and host measurements still work.
-  Cache reuse is not KV-cache memory occupancy, and unsupported scheduler/cache
-  internals are not fabricated.
+```sh
+make bench SLO_TTFT=500ms SLO_LATENCY=5s
+```
+
+Goodput is successful requests meeting all configured limits per wall second;
+limits and counts are saved in the report. SLOs are disabled by default.
+
+Key details:
+
+- Token counts come from server-reported usage, not SSE chunks. Missing usage
+  makes token rates partial. Reported rates include request drain time.
+- TPOT is an arrival-based estimate, not exact inter-token latency. It uses
+  first-to-last content arrival; end-to-end latency includes time until `[DONE]`.
+  Streams with only one content event have no measurable content span or TPOT.
+- The workload uses fixed, closed-loop concurrency; active requests drain after
+  scheduling stops. Failed requests are excluded from latency and token totals.
+- Report percentiles use nearest-rank; Grafana uses histogram estimates.
+  An empty distribution is not a zero-latency measurement.
 
 ## Comparing backend configurations
 
-1. Pick a model/quantization, fixed prompt, context size and output limit.
-2. Warm the model with a separate run. Cold runs include model load and prefill.
-3. Use a descriptive `BACKEND_LABEL`, e.g. `metal-q4-batch512-flash`.
-4. Run `make up`, then a concurrency sweep. Export results.
-5. Change **one** native engine setting, update the label, and repeat.
-6. Compare sustained token throughput against p95 TTFT/latency, errors, RAM and
-   swap. Increasing concurrency is not a win if interactive latency collapses.
+Use a representative prompt and consistent workload. Set a descriptive
+`BACKEND_LABEL`, run `make up` and `make sweep`, then change one engine setting
+and repeat. Compare throughput, latency, errors and resource usage; record the
+hardware, engine version, quantization and cache state. The repeated prompt can
+benefit from prefix caching, so compare cold and warm runs separately.
 
-Keep the machine on the same power mode and close unrelated workloads.
-Monitoring, Docker and the load generator consume some resources too.
-The default prompt is deliberately repeated, so prefix caching can improve warm
-runs. Set `PROMPT` to a representative workload and control cache state when
-comparing configurations. This project does not automatically change batching,
-thread counts, KV-cache sizes or backend settings.
-
-Reports are stored in a named volume and contain timestamps, model/backend,
-concurrency, output limit, counts, latency summaries and token throughput.
-They exclude prompts, API keys, response content and server URLs. Record hardware,
-engine version, quantization, prompt identity, context settings and cache state
-alongside your exported results when publishing comparisons.
-
-## Share benchmark results
-
-```sh
-make results                        # copy reports from the running agent, if needed
-make share                          # latest local report by start time
-make share RESULTS="results/run1.json results/run2.json" \
-  SHARE_ARGS='--context "M2 Max; llama.cpp; Q4; warm cache"'
-```
-
-`make share` creates `results/share/comparison.png` (1600 x 900, suitable for
-social posts) and `results/share/summary.md` (a GitHub-ready table referencing
-the PNG). It overwrites these two files on subsequent runs. Copy them elsewhere
-to keep or publish them; `results/` is Git-ignored. Attach the PNG on X or
-include both files in a GitHub issue, discussion, or repository. Sharing is
-manual; nothing is uploaded. You can compare up to four explicitly selected
-reports, in the order provided. Use real report filenames from `results/`; the
-example names are placeholders. Local reports can be shared without a running
-agent. The tooling container needs network access to download Go dependencies.
-
-The card compares reported output throughput and p95 time to first token; the
-Markdown includes workload settings, failures, missing usage and latency
-summaries. Missing measurements appear as N/A, and throughput is partial when
-some successful requests lack usage. Results do not automatically include
-hardware, engine version, quantization, prompt identity, context length, or
-cache state. Include those details using `--context` or edit the Markdown; never
-put secrets or private prompts in shareable context. Keep workloads comparable
-and review the generated files before publishing. Grafana remains the source
-for time-series, host and backend metrics.
-
-For static rendering this project uses [Gonum Plot](https://github.com/gonum/plot)
-(BSD-3-Clause). [go-echarts](https://github.com/go-echarts/go-echarts) (MIT)
-focuses on interactive HTML, while [go-chart](https://github.com/wcharczuk/go-chart)
-(MIT) is archived. Gonum supports headless PNG generation without a browser.
+For more guidance, see Modular's [inference metrics](https://handbook.modular.com/llm-inference-basics/llm-inference-metrics/)
+and [benchmarking](https://handbook.modular.com/inference-optimization/llm-performance-benchmarks/) handbook.
 
 ## Development
 

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -114,7 +115,7 @@ func card(out *bytes.Buffer, results []benchmark.Result, context string) error {
 		r := results[0]
 		text(85, 270, 35, r.Config.Model, white, true, 1400)
 		text(85, 308, 23, fmt.Sprintf("%s  |  concurrency %d  |  max %d tokens  |  %.1fs wall", backend(r.Config.Backend), r.Config.Concurrency, r.Config.MaxTokens, r.WallSeconds), muted, false, 1400)
-		text(85, 340, 20, fmt.Sprintf("%d successful  /  %d failed  |  %d missing usage  |  %s UTC", r.Succeeded, r.Failed, r.UsageMissing, r.StartedAt.UTC().Format("2006-01-02 15:04")), muted, false, 1400)
+		text(85, 340, 20, fmt.Sprintf("%d successful  /  %d failed  |  %.2f req/s  |  %d missing usage  |  %s UTC", r.Succeeded, r.Failed, float64(r.Succeeded)/r.WallSeconds, r.UsageMissing, r.StartedAt.UTC().Format("2006-01-02 15:04")), muted, false, 1400)
 		type metric struct {
 			name, value, note string
 			color             color.Color
@@ -151,6 +152,9 @@ func card(out *bytes.Buffer, results []benchmark.Result, context string) error {
 			text(x+25, y+99, 48, m.value, white, true, 630)
 			text(x+25, y+131, 18, m.note, muted, false, 630)
 		}
+		if r.SLO != nil {
+			text(85, 745, 21, sloSummary(r), white, false, 1400)
+		}
 	} else {
 		text(85, 262, 19, "MODEL / BACKEND / WORKLOAD", muted, true, 540)
 		text(675, 262, 20, "OUTPUT TOKENS / SEC", teal, true, 360)
@@ -177,6 +181,9 @@ func card(out *bytes.Buffer, results []benchmark.Result, context string) error {
 			text(85, y, modelSize, fmt.Sprintf("%d  %s", i+1, r.Config.Model), white, true, 530)
 			text(85, y+31, 20, fmt.Sprintf("%s  |  concurrency %d  |  max %d tokens", backend(r.Config.Backend), r.Config.Concurrency, r.Config.MaxTokens), muted, false, 530)
 			text(85, y+57, 18, fmt.Sprintf("%d ok / %d failed  |  %d missing usage  |  %.1fs wall", r.Succeeded, r.Failed, r.UsageMissing, r.WallSeconds), muted, false, 530)
+			if r.SLO != nil {
+				text(85, y+80, 16, sloSummary(r), white, false, 530)
+			}
 			rect(675, y+21, 290, 12, track)
 			if r.UsageMissing < r.Succeeded {
 				if maxRate > 0 {
@@ -240,6 +247,28 @@ func rate(r benchmark.Result) string {
 	return fmt.Sprintf("%.2f", r.OutputTokensRate)
 }
 
+func inputRate(r benchmark.Result) string {
+	if r.Succeeded == 0 || r.UsageMissing == r.Succeeded {
+		return "N/A"
+	}
+	result := fmt.Sprintf("%.2f", float64(r.InputTokens)/r.WallSeconds)
+	if r.UsageMissing > 0 {
+		result += " (partial)"
+	}
+	return result
+}
+
+func sloSummary(r benchmark.Result) string {
+	var limits []string
+	if r.SLO.TTFTSeconds > 0 {
+		limits = append(limits, "TTFT <= "+strconv.FormatFloat(r.SLO.TTFTSeconds, 'g', -1, 64)+"s")
+	}
+	if r.SLO.LatencySeconds > 0 {
+		limits = append(limits, "latency <= "+strconv.FormatFloat(r.SLO.LatencySeconds, 'g', -1, 64)+"s")
+	}
+	return fmt.Sprintf("SLO: %d/%d met  |  %.2f good req/s  |  %s", r.SLO.Met, r.Succeeded+r.Failed, r.SLO.Goodput, strings.Join(limits, ", "))
+}
+
 func markdown(results []benchmark.Result, context string) string {
 	var b strings.Builder
 	b.WriteString("# Inference benchmark results\n\n![Benchmark comparison](comparison.png)\n\n")
@@ -259,7 +288,23 @@ func markdown(results []benchmark.Result, context string) string {
 	b.WriteString("\n## Runs\n\n")
 	for i, r := range results {
 		fmt.Fprintf(&b, "- **%d:** `%s`, %s; TTFT samples: %d, latency samples: %d, TPOT samples: %d.\n", i+1, escape(r.ID), r.StartedAt.UTC().Format(time.RFC3339), r.TTFT.Count, r.Latency.Count, r.TPOT.Count)
+		fmt.Fprintf(&b, "  Successful req/s: %.2f; input tok/s: %s; TTFT p99: %s s; latency p99: %s s; TPOT p99: %s s.\n", float64(r.Succeeded)/r.WallSeconds, inputRate(r), duration(r.TTFT, r.TTFT.P99), duration(r.Latency, r.Latency.P99), duration(r.TPOT, r.TPOT.P99))
+		if reported := r.Succeeded - r.UsageMissing; reported > 0 {
+			fmt.Fprintf(&b, "  Mean reported input/output tokens per usage-bearing request: %.1f / %.1f (%d requests).\n", float64(r.InputTokens)/float64(reported), float64(r.OutputTokens)/float64(reported), reported)
+		} else {
+			b.WriteString("  Mean input/output tokens per request: N/A (no reported usage).\n")
+		}
+		if r.ContentSpan != nil {
+			fmt.Fprintf(&b, "  Content arrival span p95: %s s (%d samples).\n", duration(*r.ContentSpan, r.ContentSpan.P95), r.ContentSpan.Count)
+		} else {
+			b.WriteString("  Content arrival span: N/A (not recorded or no measurable span).\n")
+		}
+		if r.SLO != nil {
+			fmt.Fprintf(&b, "  %s.\n", sloSummary(r))
+		} else {
+			b.WriteString("  SLO goodput: not configured or unavailable.\n")
+		}
 	}
-	b.WriteString("\nOutput tok/s uses reported tokens divided by wall time including drain; partial usage excludes missing reports. Latencies cover successful requests only. Percentiles use nearest-rank; TPOT is an arrival-based estimate. Runs use closed-loop concurrency, and differing settings or workloads may not be directly comparable. See Grafana for time-series and host/backend metrics.\n")
+	b.WriteString("\nRates use wall time including drain. Token rates use reported usage; partial usage excludes missing reports. Goodput counts successful requests meeting all configured per-request limits; failures count in the total. Latencies cover successful requests only. Percentiles use nearest-rank; TPOT is an arrival-based estimate. Runs use closed-loop concurrency, and differing settings or workloads may not be directly comparable. See Grafana for time-series and host/backend metrics.\n")
 	return b.String()
 }

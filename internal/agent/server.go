@@ -30,6 +30,8 @@ type Request struct {
 	Concurrency int    `json:"concurrency"`
 	Duration    string `json:"duration"`
 	MaxTokens   int    `json:"max_tokens"`
+	SLOTTFT     string `json:"slo_ttft,omitempty"`
+	SLOLatency  string `json:"slo_latency,omitempty"`
 }
 
 func Handler(opts Options) (http.Handler, error) {
@@ -111,6 +113,25 @@ func Handler(opts Options) (http.Handler, error) {
 			return
 		}
 		cfg.Duration = duration
+		for _, slo := range []struct {
+			name  string
+			value string
+			dest  *time.Duration
+		} {
+			{"slo_ttft", input.SLOTTFT, &cfg.SLOTTFT},
+			{"slo_latency", input.SLOLatency, &cfg.SLOLatency},
+		} {
+			*slo.dest = 0
+			if slo.value == "" {
+				continue
+			}
+			parsed, err := time.ParseDuration(slo.value)
+			if err != nil || parsed <= 0 {
+				http.Error(w, slo.name+" must be a positive duration", http.StatusBadRequest)
+				return
+			}
+			*slo.dest = parsed
+		}
 		if err := cfg.Validate(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

@@ -25,6 +25,8 @@ type Config struct {
 	Duration       time.Duration `json:"-"`
 	RequestTimeout time.Duration `json:"-"`
 	MaxTokens      int           `json:"max_tokens"`
+	SLOTTFT        time.Duration `json:"-"`
+	SLOLatency     time.Duration `json:"-"`
 }
 
 func (c Config) Validate() error {
@@ -46,6 +48,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxTokens < 1 || c.MaxTokens > 131072 {
 		return errors.New("max tokens must be between 1 and 131072")
+	}
+	if c.SLOTTFT < 0 || c.SLOLatency < 0 {
+		return errors.New("SLO thresholds must be positive when specified")
 	}
 	return nil
 }
@@ -70,11 +75,27 @@ type Result struct {
 	UsageMissing     int            `json:"usage_missing"`
 	InputTokens      int64          `json:"input_tokens"`
 	OutputTokens     int64          `json:"output_tokens"`
+	RequestsRate     float64        `json:"successful_requests_per_second"`
+	InputTokensRate  float64        `json:"input_tokens_per_second"`
 	OutputTokensRate float64        `json:"output_tokens_per_second"`
 	Latency          Distribution   `json:"latency_seconds"`
 	TTFT             Distribution   `json:"ttft_seconds"`
 	TPOT             Distribution   `json:"tpot_seconds"`
+	ContentSpan      *Distribution  `json:"content_span_seconds,omitempty"`
 	Errors           map[string]int `json:"errors"`
+	SLO              *SLOResult     `json:"slo,omitempty"`
+}
+
+type SLOResult struct {
+	TTFTSeconds    float64 `json:"ttft_limit_seconds,omitempty"`
+	LatencySeconds float64 `json:"latency_limit_seconds,omitempty"`
+	Met            int     `json:"met"`
+	Goodput        float64 `json:"goodput_requests_per_second"`
+}
+
+func meetsSLO(cfg Config, m Measurement) bool {
+	return (cfg.SLOTTFT == 0 || m.TTFT <= cfg.SLOTTFT) &&
+		(cfg.SLOLatency == 0 || m.Duration <= cfg.SLOLatency)
 }
 
 func summarize(values []float64) Distribution {
@@ -94,6 +115,9 @@ func summarize(values []float64) Distribution {
 func Run(ctx context.Context, cfg Config, metrics *Metrics) Result {
 	start := time.Now().UTC()
 	result := Result{ID: start.Format("20060102T150405.000000000Z"), Config: cfg, StartedAt: start, LoadSeconds: cfg.Duration.Seconds(), Errors: map[string]int{}}
+	if cfg.SLOTTFT > 0 || cfg.SLOLatency > 0 {
+		result.SLO = &SLOResult{TTFTSeconds: cfg.SLOTTFT.Seconds(), LatencySeconds: cfg.SLOLatency.Seconds()}
+	}
 	labels := []string{cfg.Model, cfg.Backend, strconv.Itoa(cfg.Concurrency)}
 	metrics.running.Set(1)
 	defer metrics.running.Set(0)
@@ -113,7 +137,7 @@ func Run(ctx context.Context, cfg Config, metrics *Metrics) Result {
 	deadline := start.Add(cfg.Duration)
 	var mu sync.Mutex
 	var workers sync.WaitGroup
-	var latencies, ttfts, tpots []float64
+	var latencies, ttfts, tpots, contentSpans []float64
 	for range cfg.Concurrency {
 		workers.Go(func() {
 			for ctx.Err() == nil && time.Now().Before(deadline) {
@@ -136,8 +160,14 @@ func Run(ctx context.Context, cfg Config, metrics *Metrics) Result {
 					slog.Warn("benchmark request failed", "kind", kind, "error", err)
 				} else {
 					result.Succeeded++
+					if result.SLO != nil && meetsSLO(cfg, measurement) {
+						result.SLO.Met++
+					}
 					latencies = append(latencies, measurement.Duration.Seconds())
 					ttfts = append(ttfts, measurement.TTFT.Seconds())
+					if measurement.Decode > 0 {
+						contentSpans = append(contentSpans, measurement.Decode.Seconds())
+					}
 					if measurement.Usage == nil {
 						result.UsageMissing++
 					} else {
@@ -163,8 +193,17 @@ func Run(ctx context.Context, cfg Config, metrics *Metrics) Result {
 	workers.Wait()
 	result.FinishedAt = time.Now().UTC()
 	result.WallSeconds = time.Since(start).Seconds()
+	result.RequestsRate = float64(result.Succeeded) / result.WallSeconds
+	result.InputTokensRate = float64(result.InputTokens) / result.WallSeconds
 	result.OutputTokensRate = float64(result.OutputTokens) / result.WallSeconds
+	if result.SLO != nil {
+		result.SLO.Goodput = float64(result.SLO.Met) / result.WallSeconds
+	}
 	result.Latency, result.TTFT, result.TPOT = summarize(latencies), summarize(ttfts), summarize(tpots)
+	if len(contentSpans) > 0 {
+		span := summarize(contentSpans)
+		result.ContentSpan = &span
+	}
 	slog.Info("benchmark complete", "id", result.ID, "succeeded", result.Succeeded, "failed", result.Failed)
 	return result
 }

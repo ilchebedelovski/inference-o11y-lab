@@ -27,7 +27,7 @@ func TestRunDrainsRequestsAndRespectsConcurrency(t *testing.T) {
 	defer server.Close()
 	reg := prometheus.NewRegistry()
 	metrics := NewMetrics(reg)
-	cfg := Config{BaseURL: server.URL, Model: "test", Backend: "test", Prompt: "hello", Concurrency: 3, Duration: time.Second, RequestTimeout: 2 * time.Second, MaxTokens: 10}
+	cfg := Config{BaseURL: server.URL, Model: "test", Backend: "test", Prompt: "hello", Concurrency: 3, Duration: time.Second, RequestTimeout: 2 * time.Second, MaxTokens: 10, SLOTTFT: time.Second, SLOLatency: time.Second}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +37,9 @@ func TestRunDrainsRequestsAndRespectsConcurrency(t *testing.T) {
 	}
 	if result.OutputTokens != int64(result.Succeeded*9) || result.WallSeconds < 1 || result.WallSeconds > 3 {
 		t.Fatalf("incorrect accounting or drain: %+v", result)
+	}
+	if result.SLO == nil || result.SLO.Met != result.Succeeded || result.SLO.Goodput != float64(result.Succeeded)/result.WallSeconds {
+		t.Fatalf("incorrect goodput: %+v", result.SLO)
 	}
 	if got := testutil.ToFloat64(metrics.tokens.WithLabelValues("test", "test", "3", "output")); got != float64(result.OutputTokens) {
 		t.Fatalf("exported tokens = %v, want %d", got, result.OutputTokens)
@@ -52,6 +55,10 @@ func TestMissingUsageIsNotEstimated(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(metrics.tokens.WithLabelValues("test", "test", "1", "output")); got != 0 {
 		t.Fatalf("invented tokens: %v", got)
+	}
+	metrics.observe(labels, Measurement{Duration: time.Second, TTFT: time.Millisecond, Decode: 100 * time.Millisecond}, nil)
+	if got := testutil.CollectAndCount(metrics.span); got != 1 {
+		t.Fatalf("content span should not require token usage; got %d series", got)
 	}
 	metrics.observe(labels, Measurement{}, fmt.Errorf("broken"))
 	if got := testutil.ToFloat64(metrics.requests.WithLabelValues("test", "test", "1", "error")); got != 1 {
@@ -87,11 +94,53 @@ func TestConfigRejectsInvalidInputs(t *testing.T) {
 		func(c *Config) { c.RequestTimeout = 0 },
 		func(c *Config) { c.MaxTokens = -1 },
 		func(c *Config) { c.Model = "" },
+		func(c *Config) { c.SLOTTFT = -time.Second },
+		func(c *Config) { c.SLOLatency = -time.Second },
 	} {
 		candidate := valid
 		mutate(&candidate)
 		if candidate.Validate() == nil {
 			t.Fatalf("accepted invalid config: %+v", candidate)
 		}
+	}
+}
+
+func TestMeetsSLO(t *testing.T) {
+	m := Measurement{TTFT: 200 * time.Millisecond, Duration: time.Second}
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		want bool
+	}{
+		{"both equal limits", Config{SLOTTFT: m.TTFT, SLOLatency: m.Duration}, true},
+		{"TTFT alone met", Config{SLOTTFT: m.TTFT}, true},
+		{"latency alone met", Config{SLOLatency: m.Duration}, true},
+		{"TTFT exceeded", Config{SLOTTFT: m.TTFT - 1}, false},
+		{"latency exceeded", Config{SLOTTFT: m.TTFT, SLOLatency: m.Duration - 1}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := meetsSLO(tc.cfg, m); got != tc.want {
+				t.Fatalf("meetsSLO = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGoodputExcludesFailedRequests(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1)%2 == 0 {
+			http.Error(w, "failed", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	cfg := Config{BaseURL: server.URL, Model: "test", Backend: "test", Prompt: "test", Concurrency: 1, Duration: time.Second, RequestTimeout: time.Second, MaxTokens: 10, SLOLatency: time.Second}
+	result := Run(context.Background(), cfg, NewMetrics(prometheus.NewRegistry()))
+	if result.Succeeded == 0 || result.Failed == 0 || result.SLO == nil ||
+		result.SLO.Met != result.Succeeded || result.SLO.Goodput != float64(result.Succeeded)/result.WallSeconds {
+		t.Fatalf("incorrect goodput with failures: %+v", result)
 	}
 }

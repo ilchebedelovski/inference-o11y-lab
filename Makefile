@@ -3,11 +3,14 @@ DEMO := $(COMPOSE) -f compose.yaml -f compose.demo.yaml
 CONCURRENCY ?= 4
 DURATION ?= 60s
 MAX_TOKENS ?= 128
+SLO_TTFT ?=
+SLO_LATENCY ?=
 CONCURRENCIES ?= 1 2 4 8
 HOST_LISTEN ?= 0.0.0.0:9465
 GOOS ?= $(shell uname -s | tr '[:upper:]' '[:lower:]')
 GOARCH ?= $(shell uname -m | sed -e 's/arm64/arm64/' -e 's/aarch64/arm64/' -e 's/x86_64/amd64/')
-BENCH_ARGS = --concurrency $(CONCURRENCY) --duration $(DURATION) --max-tokens $(MAX_TOKENS)
+SLO_ARGS = $(if $(SLO_TTFT),--slo-ttft "$(SLO_TTFT)") $(if $(SLO_LATENCY),--slo-latency "$(SLO_LATENCY)")
+BENCH_ARGS = --concurrency $(CONCURRENCY) --duration $(DURATION) --max-tokens $(MAX_TOKENS) $(SLO_ARGS)
 TOOLS := $(COMPOSE) --profile tools run --rm --no-deps tooling
 SHARE_ARGS ?=
 RESULTS ?=
@@ -35,7 +38,7 @@ bench: ## Benchmark the running agent (CONCURRENCY=4 DURATION=60s MAX_TOKENS=128
 sweep: ## Run sequential benchmarks (CONCURRENCIES="1 2 4 8")
 	@set -e; for concurrency in $(CONCURRENCIES); do \
 		echo "=== concurrency=$$concurrency ==="; \
-		$(COMPOSE) exec -T agent inference-o11y-lab bench --concurrency "$$concurrency" --duration "$(DURATION)" --max-tokens "$(MAX_TOKENS)"; \
+		$(COMPOSE) exec -T agent inference-o11y-lab bench --concurrency "$$concurrency" --duration "$(DURATION)" --max-tokens "$(MAX_TOKENS)" $(SLO_ARGS); \
 	done
 
 results: ## Copy persistent JSON benchmark reports into ./results
