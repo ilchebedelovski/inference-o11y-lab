@@ -4,8 +4,8 @@ services:
   agent:
     build: .
     environment:
-      API_BASE_URL: ${API_BASE_URL:-http://host.docker.internal:8000/api/v1}
-      METRICS_URL: ${METRICS_URL:-http://host.docker.internal:8000/metrics}
+      API_BASE_URL: ${API_BASE_URL:-http://host.docker.internal:13305/v1}
+      METRICS_URL: ${METRICS_URL:-http://host.docker.internal:13305/metrics}
       MODEL: ${MODEL:-}
       BACKEND_LABEL: ${BACKEND_LABEL:-lemonade}
       API_KEY: ${API_KEY:-}

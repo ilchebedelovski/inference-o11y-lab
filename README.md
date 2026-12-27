@@ -1,8 +1,13 @@
 # Inference observability lab
 
-A local inference lab for **Lemonade**, **llama-server**, and other
-OpenAI-compatible streaming servers. Generate concurrent load with Go, measure
-user-visible performance with Prometheus, and compare configurations in Grafana.
+A local inference lab using **Lemonade** as its starting point. Generate
+concurrent load with Go, measure user-visible performance with Prometheus, and
+compare configurations in Grafana. Other compatible servers remain supported.
+
+The goal is to **improve inference performance through measurement**: establish
+an unchanged baseline, test targeted configuration or backend changes, and
+compare the results and trade-offs on the same hardware and model where
+possible. Grafana makes the evidence visible.
 
 The inference server runs **natively** so it can use Metal, CUDA, ROCm, or your
 chosen backend. Docker Compose runs only the monitoring and benchmarking stack.
@@ -11,7 +16,7 @@ the demo.
 
 ```mermaid
 flowchart TD
-    Go[Go streaming load generator] --> API[Native Lemonade / llama-server]
+    Go[Go streaming load generator] --> API[Native Lemonade server]
     API --> Engine[Scheduler / batching / KV cache / inference engine]
     Engine --> Hardware[Local CPU / GPU / unified memory]
     Go --> P[Prometheus]
@@ -24,7 +29,7 @@ flowchart TD
 
 - Docker Engine + Compose v2.20 or newer, or Docker Desktop on macOS/Windows.
 - Make and a POSIX shell. On Windows, use WSL2 for the Makefile.
-- For real measurements: a running OpenAI-compatible inference server and an
+- For the primary real-inference workflow: a running Lemonade server and an
   installed model. This project does not install or tune the inference engine.
 
 ## 1. Try it without a model
@@ -61,12 +66,22 @@ stops them. To delete this stack's stored data, explicitly run
 
 ## 2. Connect your local Lemonade server
 
+The benchmark sends streaming chat-completion requests to your running
+Lemonade API and collects its available metrics. It does **not** start or
+configure the inference server. Lemonade can use llama.cpp as a backend;
+running a separate `llama-server` is not required.
+
 ```sh
 make init
 # Edit .env to match your running server and model.
 make up
-make bench CONCURRENCY=4 DURATION=60s MAX_TOKENS=128
+make bench CONCURRENCY=1 DURATION=60s MAX_TOKENS=128
+make results
 ```
+
+`make bench` generates real inference traffic. Start with an unchanged
+configuration and an available machine; record the effective settings and
+repeat measurements before comparing a tuning change.
 
 `make up` replaces the demo agent configuration and removes the simulator.
 `make bench` always uses the **currently running agent's** configuration; after
@@ -76,44 +91,25 @@ server, model, backend label and API key for the agent, but never changes `.env`
 Example configuration:
 
 ```dotenv
-API_BASE_URL=http://host.docker.internal:8000/api/v1
-METRICS_URL=http://host.docker.internal:8000/metrics
+API_BASE_URL=http://host.docker.internal:13305/v1
+METRICS_URL=http://host.docker.internal:13305/metrics
 MODEL=your-installed-model-id
 BACKEND_LABEL=lemonade-metal-q4
 REQUEST_TIMEOUT=120s
 API_KEY=
 ```
 
-Use the **full API prefix**, without `/chat/completions`. Defaults vary by
-Lemonade release: older deployments commonly use port `8000` and `/api/v1`;
-newer releases document port `13305` and `/v1`. Verify against your installation:
+Use the **full API prefix**, without `/chat/completions`. Verify the endpoint
+against your installation:
 
 ```sh
-curl http://localhost:8000/api/v1/models
-# Or: curl http://localhost:13305/v1/models
+curl --fail --silent --show-error http://localhost:13305/v1/models
 ```
 
 Copy an exact installed model ID into `MODEL`. `API_KEY`, if set, is sent as a
 Bearer token for both inference and backend metrics. The backend metrics URL is
 independent of the API prefix; it may include a `?model=...` query for llama.cpp
 router deployments.
-
-### Direct llama-server
-
-Start your own native server, for example:
-
-```sh
-llama-server -m /path/to/model.gguf --alias local-model --metrics --port 8080
-```
-
-Then set:
-
-```dotenv
-API_BASE_URL=http://host.docker.internal:8080/v1
-METRICS_URL=http://host.docker.internal:8080/metrics
-MODEL=local-model
-BACKEND_LABEL=llamacpp-metal-q4
-```
 
 ### Container-to-host networking
 
@@ -215,16 +211,15 @@ make fmt
 
 `make check` installs GCC only inside an ephemeral tooling container for Go's
 race detector. The standard library implements HTTP streaming and worker
-coordination; Prometheus's Go client and gopsutil provide telemetry, and Gonum
-Plot renders shareable cards.
+coordination; Prometheus's Go client and gopsutil provide telemetry.
 
 With Go 1.25+ installed, native development also works:
 
 ```sh
 go test -race ./...
 go build -o bin/inference-o11y-lab ./cmd/inference-o11y-lab
-API_BASE_URL=http://localhost:8000/api/v1 \
-METRICS_URL=http://localhost:8000/metrics \
+API_BASE_URL=http://localhost:13305/v1 \
+METRICS_URL=http://localhost:13305/metrics \
 MODEL=your-model BACKEND_LABEL=metal ./bin/inference-o11y-lab agent --listen 127.0.0.1:9464
 # Another terminal:
 ./bin/inference-o11y-lab bench --concurrency 4 --duration 60s --max-tokens 128
@@ -247,7 +242,7 @@ otherwise). Do not expose the control port to an untrusted network.
   accumulate until you remove them or explicitly clean the stack.
 - `make logs` shows service errors; Prometheus **Status → Target health** shows
   scrape failures. No token panels: check `llm_usage_missing_total`. No backend
-  panels: verify `METRICS_URL`, native `--metrics`, authentication and version.
+  panels: verify `METRICS_URL`, metrics availability, authentication and version.
 - Pinned container and Go module versions make the baseline reproducible.
   Review and update them regularly; this is not a hardened production deployment.
 

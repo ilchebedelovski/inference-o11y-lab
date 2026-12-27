@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -83,6 +84,7 @@ type Result struct {
 	TPOT             Distribution   `json:"tpot_seconds"`
 	ContentSpan      *Distribution  `json:"content_span_seconds,omitempty"`
 	Errors           map[string]int `json:"errors"`
+	ErrorDetails     map[string]int `json:"error_details,omitempty"`
 	SLO              *SLOResult     `json:"slo,omitempty"`
 }
 
@@ -110,6 +112,35 @@ func summarize(values []float64) Distribution {
 	quantile := func(q float64) float64 { return values[int(math.Ceil(q*float64(len(values))))-1] }
 	d.P50, d.P95, d.P99 = quantile(.50), quantile(.95), quantile(.99)
 	return d
+}
+
+func failureDetail(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "request timeout"
+	case errors.Is(err, context.Canceled):
+		return "request cancelled"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected EOF"
+	case errors.Is(err, io.EOF):
+		return "EOF"
+	}
+	message := err.Error()
+	if status, ok := strings.CutPrefix(message, "upstream HTTP "); ok {
+		if code, parseErr := strconv.Atoi(status); parseErr == nil && code >= 100 && code <= 599 {
+			return "upstream HTTP " + strconv.Itoa(code)
+		}
+	}
+	switch message {
+	case "upstream response is not text/event-stream", "stream ended without generated content",
+		"upstream reported a streaming error", "invalid or incomplete token usage",
+		"truncated stream: missing [DONE]":
+		return message
+	}
+	if strings.HasPrefix(message, "invalid SSE JSON: ") {
+		return "invalid SSE JSON"
+	}
+	return "unclassified error (details omitted; see agent logs)"
 }
 
 func Run(ctx context.Context, cfg Config, metrics *Metrics) Result {
@@ -157,6 +188,10 @@ func Run(ctx context.Context, cfg Config, metrics *Metrics) Result {
 						kind = "cancelled"
 					}
 					result.Errors[kind]++
+					if result.ErrorDetails == nil {
+						result.ErrorDetails = make(map[string]int)
+					}
+					result.ErrorDetails[failureDetail(err)]++
 					slog.Warn("benchmark request failed", "kind", kind, "error", err)
 				} else {
 					result.Succeeded++

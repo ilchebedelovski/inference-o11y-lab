@@ -12,8 +12,6 @@ import (
 	"github.com/ilchebedelovski/inference-o11y-lab/internal/benchmark"
 )
 
-const maxRuns = 4
-
 // Load selects the latest report when paths is empty, otherwise preserving
 // the order of explicitly selected reports.
 func Load(dir string, paths []string) ([]benchmark.Result, error) {
@@ -27,8 +25,6 @@ func Load(dir string, paths []string) ([]benchmark.Result, error) {
 		if len(paths) == 0 {
 			return nil, fmt.Errorf("no JSON reports in %s; run make results first", dir)
 		}
-	} else if len(paths) > maxRuns {
-		return nil, fmt.Errorf("select at most %d reports for a readable card", maxRuns)
 	}
 
 	var results []benchmark.Result

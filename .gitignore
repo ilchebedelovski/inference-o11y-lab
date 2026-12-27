@@ -2,6 +2,10 @@
 bin/
 /inference-o11y-lab
 results/
+/social/
+/.copilot/specs/
+/.copilot/grafana-mcp.env
+/.mcp.json
 *.test
 coverage.out
 .DS_Store

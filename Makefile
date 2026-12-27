@@ -45,7 +45,7 @@ results: ## Copy persistent JSON benchmark reports into ./results
 	@mkdir -p results
 	$(COMPOSE) cp agent:/results/. ./results/
 
-share: ## Generate a PNG and Markdown from local results (RESULTS="..." SHARE_ARGS="...")
+share: ## Generate a Markdown summary from local results (RESULTS="..." SHARE_ARGS="...")
 	$(COMPOSE) --profile tools run --rm --no-deps --user "$$(id -u):$$(id -g)" -e GOCACHE=/tmp/go-build -e GOPATH=/tmp/go tooling go run ./cmd/inference-o11y-lab share $(SHARE_ARGS) $(RESULTS)
 
 build: ## Build a native binary using Docker's Go toolchain; no local Go needed

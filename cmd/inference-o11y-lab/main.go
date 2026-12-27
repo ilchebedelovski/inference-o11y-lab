@@ -57,12 +57,12 @@ func run(ctx context.Context, args []string) error {
 		}
 		handler, err := agent.Handler(agent.Options{
 			Benchmark: benchmark.Config{
-				BaseURL: env("API_BASE_URL", "http://host.docker.internal:8000/api/v1"),
+				BaseURL: env("API_BASE_URL", "http://host.docker.internal:13305/v1"),
 				APIKey:  env("API_KEY", ""), Model: env("MODEL", ""), Backend: env("BACKEND_LABEL", "lemonade"),
 				Prompt:         env("PROMPT", "Explain how continuous batching and KV caching affect local LLM inference performance."),
 				RequestTimeout: timeout,
 			},
-			MetricsURL: env("METRICS_URL", "http://host.docker.internal:8000/metrics"),
+			MetricsURL: env("METRICS_URL", "http://host.docker.internal:13305/metrics"),
 			ResultsDir: env("RESULTS_DIR", "./results"),
 		})
 		if err != nil {
@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string) error {
 		return result.Err()
 	case "share":
 		dir := flags.String("results", "./results", "Directory containing reports when no paths are supplied")
-		output := flags.String("output", "./results/share", "Output directory for PNG and Markdown")
+		output := flags.String("output", "./results/share", "Output directory for Markdown")
 		context := flags.String("context", "", "Shareable hardware, engine and workload notes")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -124,7 +124,7 @@ func run(ctx context.Context, args []string) error {
 		if err := share.Write(*output, results, *context); err != nil {
 			return err
 		}
-		fmt.Printf("Wrote %s/comparison.png and %s/summary.md\n", *output, *output)
+		fmt.Printf("Wrote %s/summary.md\n", *output)
 		return nil
 	case "host":
 		address := flags.String("listen", "127.0.0.1:9465", "Native host exporter listen address")

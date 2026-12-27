@@ -2,9 +2,12 @@ package benchmark
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,7 +87,7 @@ func TestCoalescedContentDoesNotInventTPOT(t *testing.T) {
 }
 
 func TestConfigRejectsInvalidInputs(t *testing.T) {
-	valid := Config{BaseURL: "http://localhost:8000/api/v1", Model: "test", Backend: "test", Prompt: "test", Concurrency: 1, Duration: time.Second, RequestTimeout: time.Second, MaxTokens: 1}
+	valid := Config{BaseURL: "http://localhost:13305/v1", Model: "test", Backend: "test", Prompt: "test", Concurrency: 1, Duration: time.Second, RequestTimeout: time.Second, MaxTokens: 1}
 	for _, mutate := range []func(*Config){
 		func(c *Config) { c.BaseURL = "file:///etc/passwd" },
 		func(c *Config) { c.BaseURL = "http://user:pass@localhost" },
@@ -142,5 +145,25 @@ func TestGoodputExcludesFailedRequests(t *testing.T) {
 	if result.Succeeded == 0 || result.Failed == 0 || result.SLO == nil ||
 		result.SLO.Met != result.Succeeded || result.SLO.Goodput != float64(result.Succeeded)/result.WallSeconds {
 		t.Fatalf("incorrect goodput with failures: %+v", result)
+	}
+	if got := result.ErrorDetails["upstream HTTP 503"]; got != result.Failed {
+		t.Fatalf("recorded HTTP errors = %d, want %d", got, result.Failed)
+	}
+}
+
+func TestFailureDetailDoesNotExposeRawErrors(t *testing.T) {
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{&url.Error{Op: "Post", URL: "http://secret-host/private", Err: io.EOF}, "EOF"},
+		{fmt.Errorf("wrapped: %w", io.ErrUnexpectedEOF), "unexpected EOF"},
+		{errors.New("invalid SSE JSON: private payload"), "invalid SSE JSON"},
+		{errors.New("unrecognized private payload"), "unclassified error (details omitted; see agent logs)"},
+	}
+	for _, tt := range tests {
+		if got := failureDetail(tt.err); got != tt.want {
+			t.Errorf("failureDetail = %q, want %q", got, tt.want)
+		}
 	}
 }
