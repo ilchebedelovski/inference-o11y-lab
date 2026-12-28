@@ -15,7 +15,7 @@ TOOLS := $(COMPOSE) --profile tools run --rm --no-deps tooling
 SHARE_ARGS ?=
 RESULTS ?=
 
-.PHONY: help init up demo bench sweep results share host build test check fmt config status logs down clean
+.PHONY: help init up demo smoke bench sweep results share host build test check fmt config status logs down clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +31,9 @@ up: init ## Start monitoring and benchmark agent for your configured local serve
 demo: init ## Start a model-free simulation and run a benchmark
 	$(DEMO) up -d --build --wait agent simulator prometheus grafana
 	$(MAKE) bench
+
+smoke: ## Assert the demo stack end to end: report, Prometheus, dashboard queries, Grafana (needs jq)
+	./scripts/smoke-test.sh
 
 bench: ## Benchmark the running agent (CONCURRENCY=4 DURATION=60s MAX_TOKENS=128)
 	$(COMPOSE) exec -T agent inference-o11y-lab bench $(BENCH_ARGS)

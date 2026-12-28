@@ -5,11 +5,14 @@ Bug reports, backend compatibility fixes and measurement improvements are welcom
 1. Describe the behavior you want to change in an issue or pull request.
 2. Keep changes focused and add tests for new behavior.
 3. Run `make check` and `make config`.
-4. For monitoring changes, run `make demo` and verify the dashboard against
-   Prometheus. Stop it with `make down` afterward.
+4. For monitoring changes, run `make demo` then `make smoke` (requires `jq`),
+   which checks the report, Prometheus targets, every dashboard query and
+   Grafana provisioning. Stop it with `make down` afterward.
 
 Go 1.25+ can run tests directly; Docker supplies the toolchain for Make targets.
-CI tests Linux and macOS and checks monitoring configuration on Linux.
+CI runs formatting, `go mod tidy`, vet and race tests on Linux and macOS, and
+cross-compiles release targets. It does not start the monitoring stack, so run
+`make config`, `make demo` and `make smoke` locally for monitoring changes.
 
 When reporting a problem, include OS/architecture, Docker/Compose versions,
 inference engine/version, sanitized configuration, expected behavior, and relevant

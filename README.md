@@ -205,6 +205,7 @@ and [benchmarking](https://handbook.modular.com/inference-optimization/llm-perfo
 make test     # Go tests, no local Go needed
 make check    # gofmt check, go vet, race tests
 make config   # Compose validation + promtool
+make smoke    # after make demo: assert report, Prometheus, dashboard queries, Grafana (needs jq)
 make build    # native binary in ./bin/
 make fmt
 ```

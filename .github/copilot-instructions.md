@@ -27,8 +27,7 @@ to compare an unchanged baseline with tuned configurations.
   backend last-request gauges from benchmark distributions, and simulator
   results from real inference. State uncertainty and measurement limitations.
 - Teach what each change and metric means. Present concrete baseline-versus-
-  tuned results for possible social sharing only after they are measured and
-  reviewed; do not invent improvements or publish without approval.
+  tuned results only after they are measured and reviewed; do not invent improvements.
 - The user reviews and makes inference tuning changes themselves. Do not apply
   those changes on their behalf. Provide step-by-step guidance, verification
   and a rollback plan; stop if the original configuration cannot be restored
