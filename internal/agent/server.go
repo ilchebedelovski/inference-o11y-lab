@@ -117,7 +117,7 @@ func Handler(opts Options) (http.Handler, error) {
 			name  string
 			value string
 			dest  *time.Duration
-		} {
+		}{
 			{"slo_ttft", input.SLOTTFT, &cfg.SLOTTFT},
 			{"slo_latency", input.SLOLatency, &cfg.SLOLatency},
 		} {
